@@ -148,7 +148,7 @@ end
 
 ## voucher_generate
 
-> Object voucher_generate(amount)
+> Object voucher_generate(amount, opts)
 
 Generate voucher
 
@@ -165,10 +165,13 @@ end
 
 api_instance = SMSPool::VoucherApi.new
 amount = 8.14 # Float | The amount per promocode
+opts = {
+  idempotency_key: '3f1c2c0e-7d5b-4a52-9a53-1f6f0f0f2b11' # String | 
+}
 
 begin
   # Generate voucher
-  result = api_instance.voucher_generate(amount)
+  result = api_instance.voucher_generate(amount, opts)
   p result
 rescue SMSPool::ApiError => e
   puts "Error when calling VoucherApi->voucher_generate: #{e}"
@@ -179,12 +182,12 @@ end
 
 This returns an Array which contains the response data, status code and headers.
 
-> <Array(Object, Integer, Hash)> voucher_generate_with_http_info(amount)
+> <Array(Object, Integer, Hash)> voucher_generate_with_http_info(amount, opts)
 
 ```ruby
 begin
   # Generate voucher
-  data, status_code, headers = api_instance.voucher_generate_with_http_info(amount)
+  data, status_code, headers = api_instance.voucher_generate_with_http_info(amount, opts)
   p status_code # => 2xx
   p headers # => { ... }
   p data # => Object
@@ -198,6 +201,7 @@ end
 | Name | Type | Description | Notes |
 | ---- | ---- | ----------- | ----- |
 | **amount** | **Float** | The amount per promocode |  |
+| **idempotency_key** | **String** |  | [optional] |
 
 ### Return type
 

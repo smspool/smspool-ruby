@@ -7,6 +7,7 @@ All URIs are relative to *https://api.smspool.net*
 | [**country_retrieve_all**](InformationApi.md#country_retrieve_all) | **GET** /country/retrieve_all | Country list |
 | [**pool_retrieve_all**](InformationApi.md#pool_retrieve_all) | **POST** /pool/retrieve_all | Pool list |
 | [**pool_retrieve_valid**](InformationApi.md#pool_retrieve_valid) | **POST** /pool/retrieve_valid | Suggested Pools |
+| [**request_auto_country**](InformationApi.md#request_auto_country) | **POST** /request/auto_country | Pick the best country for a service |
 | [**request_balance**](InformationApi.md#request_balance) | **POST** /request/balance | Balance |
 | [**request_success_rate**](InformationApi.md#request_success_rate) | **POST** /request/success_rate | Retrieve country success rates per service |
 | [**request_suggested_countries**](InformationApi.md#request_suggested_countries) | **POST** /request/suggested_countries | Suggested Countries |
@@ -212,13 +213,81 @@ No authorization required
 - **Accept**: application/json
 
 
+## request_auto_country
+
+> Object request_auto_country(service, opts)
+
+Pick the best country for a service
+
+Returns the country SMSPool would order from for this service when you do not want to choose one (the quick order's \"Pick for me\"). It sends an HTTP POST request to the URL `https://api.smspool.net/request/auto_country`.  Every country with stock is scored on its expected success rate, weighed down when little stock backs it, minus a little per dollar, plus a bonus when it matches the country your request's IP resolves to (a local number verifies more often). The IP country is only used for that comparison; it is neither stored nor returned. Ties go to more stock, then the lower price. With `pricing_option=1` the cheapest country within reach of the best score wins instead.  `success_rate` is that expected rate. Where the service has at least 20 recent orders in the country it is the measured rate and `rate_measured` is true. With fewer, it is an estimate that blends those orders (`rate_orders` of them) with how the country does across all services and how the service does elsewhere, and `rate_measured` is false.  Send `auto_country=1` to `/purchase/sms` to order with the same choice in one call.
+
+### Examples
+
+```ruby
+require 'time'
+require 'smspool'
+
+api_instance = SMSPool::InformationApi.new
+service = 'service_example' # String | Service name or service ID which can be retrieved at the /service/retrieve_all endpoint
+opts = {
+  pricing_option: 56 # Integer | Set to 1 to prefer the cheapest country among those close to the best score; 0 (default) picks purely on the score.
+}
+
+begin
+  # Pick the best country for a service
+  result = api_instance.request_auto_country(service, opts)
+  p result
+rescue SMSPool::ApiError => e
+  puts "Error when calling InformationApi->request_auto_country: #{e}"
+end
+```
+
+#### Using the request_auto_country_with_http_info variant
+
+This returns an Array which contains the response data, status code and headers.
+
+> <Array(Object, Integer, Hash)> request_auto_country_with_http_info(service, opts)
+
+```ruby
+begin
+  # Pick the best country for a service
+  data, status_code, headers = api_instance.request_auto_country_with_http_info(service, opts)
+  p status_code # => 2xx
+  p headers # => { ... }
+  p data # => Object
+rescue SMSPool::ApiError => e
+  puts "Error when calling InformationApi->request_auto_country_with_http_info: #{e}"
+end
+```
+
+### Parameters
+
+| Name | Type | Description | Notes |
+| ---- | ---- | ----------- | ----- |
+| **service** | **String** | Service name or service ID which can be retrieved at the /service/retrieve_all endpoint |  |
+| **pricing_option** | **Integer** | Set to 1 to prefer the cheapest country among those close to the best score; 0 (default) picks purely on the score. | [optional] |
+
+### Return type
+
+**Object**
+
+### Authorization
+
+No authorization required
+
+### HTTP request headers
+
+- **Content-Type**: application/x-www-form-urlencoded
+- **Accept**: application/json
+
+
 ## request_balance
 
 > Object request_balance
 
 Balance
 
-This HTTP POST request is used to retrieve the balance for a specific SMSPool. The request is sent to the URL `https://api.smspool.net/request/balance`.  ### Request Parameters  This request require the \\`key\\` param which is your API key  ### Response  The response to this request will have a status code of 200 if the request is successful. The response body will be in JSON format and will include a `balance` field. However, the last execution of this request returned an empty string for the `balance` field.  Please note that the actual value of the `balance` field may vary depending on the user and its configuration.
+Retrieves your account balance in USD.  ### Request Parameters  Only your API key, sent as a bearer token.  ### Response  A JSON object with a `balance` field: the balance as a string with two decimals, for example `\"5.00\"`.
 
 ### Examples
 
