@@ -1,7 +1,7 @@
 =begin
 #SMSPool API
 
-#Every endpoint accepts its parameters as form fields (POST) or query parameters (GET).  Authenticate with your API key from https://www.smspool.net/my/settings, either as a bearer token (`Authorization: Bearer <key>`) or as a `key` parameter.
+#Every endpoint accepts its parameters as form fields (POST) or query parameters (GET). A JSON object body (`Content-Type: application/json`) works too: its top-level fields are read as parameters; a parameter that is also in the query string or form body wins.  Authenticate with your API key from https://www.smspool.net/my/settings as a bearer token: `Authorization: Bearer <key>`. A `key` field in a POST body works too. Keep the key out of the URL: a URL is saved in browser history and can be recorded by proxies and logs on the way to us.  Use of the API is subject to the [Terms of Service](https://www.smspool.net/tos#api). Article 11 covers API use: sanctions and geographic restrictions, what you must require of your own users if you resell the service, and the safekeeping of keys.  ## Errors  An error answers with `success: 0`, a human-readable `message` and, where the API can name the cause, a machine-readable `type`. Check `type`, not the text of `message`. Parameter and key errors also carry `errors`, one entry per problem (`message`, `param`, `type`); the top-level `message` and `type` repeat the API key's entry when there is one, otherwise the first.  | `type` | HTTP | Meaning | | --- | --- | --- | | `MISSING_PARAMETER` | 400 | A required parameter was not sent | | `INVALID_PARAMETER` | varies | A parameter has a value the endpoint cannot use | | `INVALID_POOL` | 400 | `/purchase/sms`: the `pool` name does not exist | | `INVALID_KEY` | 401 / 403 | The API key is malformed (401) or unknown or revoked (403) | | `API_KEY_SCOPE` | 403 | The API key is not allowed to call this endpoint, or not from this IP address | | `RATE_LIMITED` | 429 | Too many requests; wait for the `Retry-After` header's seconds | | `IDEMPOTENCY_IN_PROGRESS` | 409 | The first request with this `Idempotency-Key` has not finished |  Endpoints add their own types (for example `OUT_OF_STOCK`). Older errors may have no `type`.  ## Idempotent purchases  `/purchase/sms`, `/purchase/rental`, `/esim/purchase` and `/voucher/generate` accept an optional `Idempotency-Key` header (or an `idempotency_key` parameter): 1 to 128 printable ASCII characters that you choose, unique per purchase, for example a UUID. If a request times out, send it again with the same key:  - the first request runs normally; - a repeat within 24 hours answers with the first request's status and body and the header `Idempotent-Replay: true`, and buys nothing; - a repeat while the first is still running answers `409` with `type: IDEMPOTENCY_IN_PROGRESS`; retry shortly.  A request that bought nothing (`success: 0`) does not use up its key, so it can be retried with the same one. A key belongs to your account and the endpoint. Requests without a key behave as they always have.  ## Webhooks  Instead of polling `/sms/check`, set a webhook URL under Settings → Developer and receive each SMS as a signed JSON `POST`. The events are listed under Webhooks below; setup, retries and signature checks are described in [How to set up webhooks](https://www.smspool.net/article/how-to-setup-webhooks-for-smspool-ec19b80ade92).  ## Health check  `GET /up` needs no key and answers `200 {\"status\":\"ok\",...}` or `503 {\"status\":\"degraded\",...}`.
 
 The version of the OpenAPI document: 1.0
 
@@ -20,19 +20,23 @@ module SMSPool
       @api_client = api_client
     end
     # Order SMS
+    # Orders one or more numbers for a service.  ### Response shapes  Without `response=v2` the shape depends on `quantity`: one number returns the order object; several return a JSON array of order objects; if ordering stops part-way, an object with the orders bought so far under `\"0\"`, `\"1\"`, ... plus `message`.  With `response=v2` every case returns the same object:  - `success`: 1 when every requested number was ordered, otherwise 0 - `orders`: the orders that were placed (may be empty) - `failed`: the error that stopped the request, as a one-element list (empty on success) - `message`: a summary - `auto_country`: only with `auto_country=1`, the chosen country  `response=v2` is ignored together with `create_token=1`.  ### Pool  `pool` is a pool ID or name from the `Pool List` endpoint. A name that does not exist answers 400 with `type: INVALID_POOL`. Leave it out (or send it empty or `0`) for any pool.  ### Retrying safely  Send an `Idempotency-Key` header so a retry after a timeout cannot buy twice.
     # @param service [String] The service or number retrieved from the &#x60;Service List&#x60; endpoint
     # @param [Hash] opts the optional parameters
+    # @option opts [String] :idempotency_key 
     # @option opts [String] :country The country in ISO format or number retrieved from the &#x60;Country List&#x60; endpoint
-    # @option opts [String] :pool The pool or number retrieved from the &#x60;Pool List&#x60; endpoint (optional)
+    # @option opts [String] :pool The pool ID or name retrieved from the &#x60;Pool List&#x60; endpoint (optional). An unknown name answers 400 &#x60;INVALID_POOL&#x60;.
     # @option opts [Float] :max_price The max price you are willing to pay per number
     # @option opts [Integer] :pricing_option Set to 0 if you&#39;d like the cheapest numbers, set to 1 for highest success rate
-    # @option opts [Integer] :quantity Quantity of numbers ordered
+    # @option opts [Integer] :quantity Quantity of numbers ordered, 1 to 20. Must be a whole number.
     # @option opts [String] :areacode Areacodes you would like to include or exclude in JSON format
     # @option opts [Integer] :exclude Set exclude to 1 if you would like to exclude all listed area codes.
     # @option opts [Integer] :create_token Optional param; set to 1 if you&#39;d like to create a token link that anyone can access.
     # @option opts [String] :activation_type Options: SMS, VOICE, FLASH. SMS will receive regular SMS, VOICE will receive phone calls that mentions the SMS and FLASH is for FLASH calls for verification.
     # @option opts [Integer] :carrier Options: 1 or 2. Pick a carrier (only works for pool Foxtrot US)
-    # @option opts [Integer] :phonenumber In case you want to select a specific phone number to order
+    # @option opts [Integer] :phonenumber In case you want to select a specific phone number to order. Digits with the country code; a leading +, spaces and dashes are ignored.
+    # @option opts [Integer] :auto_country Set to 1 to let SMSPool pick the country: every country with stock is scored on its expected success rate (estimated from the country&#39;s record across all services when the service has few orders there; weighed down when little stock backs it, minus a little per dollar) with a bonus for a local number, the country your request&#39;s IP resolves to; with pricing_option&#x3D;1 the cheapest country close to the best score wins. Ignored when country is sent. The response then carries auto_country with the chosen country and the reason.
+    # @option opts [String] :response Set to &#x60;v2&#x60; for one response shape whatever the quantity: &#x60;{success, orders, failed, message}&#x60;. Leave out for the legacy shapes.
     # @option opts [Integer] :software 
     # @return [Object]
     def purchase_sms(service, opts = {})
@@ -41,19 +45,23 @@ module SMSPool
     end
 
     # Order SMS
+    # Orders one or more numbers for a service.  ### Response shapes  Without &#x60;response&#x3D;v2&#x60; the shape depends on &#x60;quantity&#x60;: one number returns the order object; several return a JSON array of order objects; if ordering stops part-way, an object with the orders bought so far under &#x60;\&quot;0\&quot;&#x60;, &#x60;\&quot;1\&quot;&#x60;, ... plus &#x60;message&#x60;.  With &#x60;response&#x3D;v2&#x60; every case returns the same object:  - &#x60;success&#x60;: 1 when every requested number was ordered, otherwise 0 - &#x60;orders&#x60;: the orders that were placed (may be empty) - &#x60;failed&#x60;: the error that stopped the request, as a one-element list (empty on success) - &#x60;message&#x60;: a summary - &#x60;auto_country&#x60;: only with &#x60;auto_country&#x3D;1&#x60;, the chosen country  &#x60;response&#x3D;v2&#x60; is ignored together with &#x60;create_token&#x3D;1&#x60;.  ### Pool  &#x60;pool&#x60; is a pool ID or name from the &#x60;Pool List&#x60; endpoint. A name that does not exist answers 400 with &#x60;type: INVALID_POOL&#x60;. Leave it out (or send it empty or &#x60;0&#x60;) for any pool.  ### Retrying safely  Send an &#x60;Idempotency-Key&#x60; header so a retry after a timeout cannot buy twice.
     # @param service [String] The service or number retrieved from the &#x60;Service List&#x60; endpoint
     # @param [Hash] opts the optional parameters
+    # @option opts [String] :idempotency_key 
     # @option opts [String] :country The country in ISO format or number retrieved from the &#x60;Country List&#x60; endpoint
-    # @option opts [String] :pool The pool or number retrieved from the &#x60;Pool List&#x60; endpoint (optional)
+    # @option opts [String] :pool The pool ID or name retrieved from the &#x60;Pool List&#x60; endpoint (optional). An unknown name answers 400 &#x60;INVALID_POOL&#x60;.
     # @option opts [Float] :max_price The max price you are willing to pay per number
     # @option opts [Integer] :pricing_option Set to 0 if you&#39;d like the cheapest numbers, set to 1 for highest success rate
-    # @option opts [Integer] :quantity Quantity of numbers ordered
+    # @option opts [Integer] :quantity Quantity of numbers ordered, 1 to 20. Must be a whole number.
     # @option opts [String] :areacode Areacodes you would like to include or exclude in JSON format
     # @option opts [Integer] :exclude Set exclude to 1 if you would like to exclude all listed area codes.
     # @option opts [Integer] :create_token Optional param; set to 1 if you&#39;d like to create a token link that anyone can access.
     # @option opts [String] :activation_type Options: SMS, VOICE, FLASH. SMS will receive regular SMS, VOICE will receive phone calls that mentions the SMS and FLASH is for FLASH calls for verification.
     # @option opts [Integer] :carrier Options: 1 or 2. Pick a carrier (only works for pool Foxtrot US)
-    # @option opts [Integer] :phonenumber In case you want to select a specific phone number to order
+    # @option opts [Integer] :phonenumber In case you want to select a specific phone number to order. Digits with the country code; a leading +, spaces and dashes are ignored.
+    # @option opts [Integer] :auto_country Set to 1 to let SMSPool pick the country: every country with stock is scored on its expected success rate (estimated from the country&#39;s record across all services when the service has few orders there; weighed down when little stock backs it, minus a little per dollar) with a bonus for a local number, the country your request&#39;s IP resolves to; with pricing_option&#x3D;1 the cheapest country close to the best score wins. Ignored when country is sent. The response then carries auto_country with the chosen country and the reason.
+    # @option opts [String] :response Set to &#x60;v2&#x60; for one response shape whatever the quantity: &#x60;{success, orders, failed, message}&#x60;. Leave out for the legacy shapes.
     # @option opts [Integer] :software 
     # @return [Array<(Object, Integer, Hash)>] Object data, response status code and response headers
     def purchase_sms_with_http_info(service, opts = {})
@@ -79,6 +87,7 @@ module SMSPool
       if !content_type.nil?
           header_params['Content-Type'] = content_type
       end
+      header_params[:'Idempotency-Key'] = opts[:'idempotency_key'] if !opts[:'idempotency_key'].nil?
 
       # form parameters
       form_params = opts[:form_params] || {}
@@ -94,6 +103,8 @@ module SMSPool
       form_params['activation_type'] = opts[:'activation_type'] if !opts[:'activation_type'].nil?
       form_params['carrier'] = opts[:'carrier'] if !opts[:'carrier'].nil?
       form_params['phonenumber'] = opts[:'phonenumber'] if !opts[:'phonenumber'].nil?
+      form_params['auto_country'] = opts[:'auto_country'] if !opts[:'auto_country'].nil?
+      form_params['response'] = opts[:'response'] if !opts[:'response'].nil?
       form_params['software'] = opts[:'software'] if !opts[:'software'].nil?
 
       # http body (model)
@@ -298,7 +309,7 @@ module SMSPool
       return_type = opts[:debug_return_type] || 'Object'
 
       # auth_names
-      auth_names = opts[:debug_auth_names] || []
+      auth_names = opts[:debug_auth_names] || ['bearerAuth']
 
       new_options = opts.merge(
         :operation => :"SMSApi.request_areacodes",
@@ -388,6 +399,81 @@ module SMSPool
       return data, status_code, headers
     end
 
+    # Search order history
+    # One step of a search through your order history, newest orders first. Each call reads a bounded slice of your orders and returns the matches in it plus `next`. Pass `next` back as `cursor` to continue; the search is complete when `next` is `null`. A call can return no matches and still have a `next`.
+    # @param search [String] The search term, as typed into the order history&#39;s search box. At most 32 characters.
+    # @param [Hash] opts the optional parameters
+    # @option opts [String] :cursor &#x60;next&#x60; from the previous call. Leave out for the first call.
+    # @option opts [Integer] :limit Matches per call, 1 to 500 (default 100).
+    # @return [Object]
+    def request_history_search(search, opts = {})
+      data, _status_code, _headers = request_history_search_with_http_info(search, opts)
+      data
+    end
+
+    # Search order history
+    # One step of a search through your order history, newest orders first. Each call reads a bounded slice of your orders and returns the matches in it plus &#x60;next&#x60;. Pass &#x60;next&#x60; back as &#x60;cursor&#x60; to continue; the search is complete when &#x60;next&#x60; is &#x60;null&#x60;. A call can return no matches and still have a &#x60;next&#x60;.
+    # @param search [String] The search term, as typed into the order history&#39;s search box. At most 32 characters.
+    # @param [Hash] opts the optional parameters
+    # @option opts [String] :cursor &#x60;next&#x60; from the previous call. Leave out for the first call.
+    # @option opts [Integer] :limit Matches per call, 1 to 500 (default 100).
+    # @return [Array<(Object, Integer, Hash)>] Object data, response status code and response headers
+    def request_history_search_with_http_info(search, opts = {})
+      if @api_client.config.debugging
+        @api_client.config.logger.debug 'Calling API: SMSApi.request_history_search ...'
+      end
+      # verify the required parameter 'search' is set
+      if @api_client.config.client_side_validation && search.nil?
+        fail ArgumentError, "Missing the required parameter 'search' when calling SMSApi.request_history_search"
+      end
+      # resource path
+      local_var_path = '/request/history_search'
+
+      # query parameters
+      query_params = opts[:query_params] || {}
+
+      # header parameters
+      header_params = opts[:header_params] || {}
+      # HTTP header 'Accept' (if needed)
+      header_params['Accept'] = @api_client.select_header_accept(['application/json']) unless header_params['Accept']
+      # HTTP header 'Content-Type'
+      content_type = @api_client.select_header_content_type(['application/x-www-form-urlencoded'])
+      if !content_type.nil?
+          header_params['Content-Type'] = content_type
+      end
+
+      # form parameters
+      form_params = opts[:form_params] || {}
+      form_params['search'] = search
+      form_params['cursor'] = opts[:'cursor'] if !opts[:'cursor'].nil?
+      form_params['limit'] = opts[:'limit'] if !opts[:'limit'].nil?
+
+      # http body (model)
+      post_body = opts[:debug_body]
+
+      # return_type
+      return_type = opts[:debug_return_type] || 'Object'
+
+      # auth_names
+      auth_names = opts[:debug_auth_names] || ['bearerAuth']
+
+      new_options = opts.merge(
+        :operation => :"SMSApi.request_history_search",
+        :header_params => header_params,
+        :query_params => query_params,
+        :form_params => form_params,
+        :body => post_body,
+        :auth_names => auth_names,
+        :return_type => return_type
+      )
+
+      data, status_code, headers = @api_client.call_api(:POST, local_var_path, new_options)
+      if @api_client.config.debugging
+        @api_client.config.logger.debug "API called: SMSApi#request_history_search\nData: #{data.inspect}\nStatus code: #{status_code}\nHeaders: #{headers}"
+      end
+      return data, status_code, headers
+    end
+
     # Activate SMS
     # This endpoint will forcefully activate an SMS to set it available for future resends, please keep in mind that these orders are NOT eligible for a refund after activating them.
     # @param orderid [String] 
@@ -458,7 +544,7 @@ module SMSPool
     end
 
     # One-time stock for all services
-    # This API endpoint is used to retrieve one-time SMS stock in the SMSPool system. The HTTP POST request should be sent to `https://api.smspool.net/sms/stock`.  ### Request Parameters  The \\`key\\` parameter is required for this endpoint, this is your API key.  ### Response  The response for this API endpoint will have a status code of 200, indicating a successful request. The response body will be in JSON format and will contain the following properties:  - `success` (integer): A flag indicating the success of the request. A value of 0 indicates failure.      - `message` (string): An optional message providing additional information about the request. In this case, the message is empty.       Please note that the response may contain additional properties not mentioned here, but they can be ignored for the purpose of this documentation.
+    # Retrieves the one-time SMS stock for every country, service and pool, optionally filtered by `country`, `service` and `pool`. The API key is optional.  The unfiltered list is large and rebuilt once a minute. It is sent with `ETag`, `Last-Modified` and `Cache-Control` headers: send `If-None-Match` (or `If-Modified-Since`) with your next request and you get `304 Not Modified` with no body while the list has not changed.
     # @param [Hash] opts the optional parameters
     # @option opts [String] :country Country retrieved from &#39;&#39;Country list\\\&quot; endpoint (optional)
     # @option opts [String] :service Service retrieved from &#39;&#39;Service list\\\&quot; endpoint (optional)
@@ -470,7 +556,7 @@ module SMSPool
     end
 
     # One-time stock for all services
-    # This API endpoint is used to retrieve one-time SMS stock in the SMSPool system. The HTTP POST request should be sent to &#x60;https://api.smspool.net/sms/stock&#x60;.  ### Request Parameters  The \\&#x60;key\\&#x60; parameter is required for this endpoint, this is your API key.  ### Response  The response for this API endpoint will have a status code of 200, indicating a successful request. The response body will be in JSON format and will contain the following properties:  - &#x60;success&#x60; (integer): A flag indicating the success of the request. A value of 0 indicates failure.      - &#x60;message&#x60; (string): An optional message providing additional information about the request. In this case, the message is empty.       Please note that the response may contain additional properties not mentioned here, but they can be ignored for the purpose of this documentation.
+    # Retrieves the one-time SMS stock for every country, service and pool, optionally filtered by &#x60;country&#x60;, &#x60;service&#x60; and &#x60;pool&#x60;. The API key is optional.  The unfiltered list is large and rebuilt once a minute. It is sent with &#x60;ETag&#x60;, &#x60;Last-Modified&#x60; and &#x60;Cache-Control&#x60; headers: send &#x60;If-None-Match&#x60; (or &#x60;If-Modified-Since&#x60;) with your next request and you get &#x60;304 Not Modified&#x60; with no body while the list has not changed.
     # @param [Hash] opts the optional parameters
     # @option opts [String] :country Country retrieved from &#39;&#39;Country list\\\&quot; endpoint (optional)
     # @option opts [String] :service Service retrieved from &#39;&#39;Service list\\\&quot; endpoint (optional)
@@ -528,8 +614,77 @@ module SMSPool
       return data, status_code, headers
     end
 
+    # Archive one order
+    # Removes one finished order from your active orders. Nothing is refunded and the order stays in your history; `/sms/unarchive` brings it back. An order that is still waiting for an SMS cannot be archived: cancel it with `/sms/cancel` instead.
+    # @param orderid [String] The order code from the &#x60;Order SMS&#x60; endpoint.
+    # @param [Hash] opts the optional parameters
+    # @return [Object]
+    def sms_archive(orderid, opts = {})
+      data, _status_code, _headers = sms_archive_with_http_info(orderid, opts)
+      data
+    end
+
+    # Archive one order
+    # Removes one finished order from your active orders. Nothing is refunded and the order stays in your history; &#x60;/sms/unarchive&#x60; brings it back. An order that is still waiting for an SMS cannot be archived: cancel it with &#x60;/sms/cancel&#x60; instead.
+    # @param orderid [String] The order code from the &#x60;Order SMS&#x60; endpoint.
+    # @param [Hash] opts the optional parameters
+    # @return [Array<(Object, Integer, Hash)>] Object data, response status code and response headers
+    def sms_archive_with_http_info(orderid, opts = {})
+      if @api_client.config.debugging
+        @api_client.config.logger.debug 'Calling API: SMSApi.sms_archive ...'
+      end
+      # verify the required parameter 'orderid' is set
+      if @api_client.config.client_side_validation && orderid.nil?
+        fail ArgumentError, "Missing the required parameter 'orderid' when calling SMSApi.sms_archive"
+      end
+      # resource path
+      local_var_path = '/sms/archive'
+
+      # query parameters
+      query_params = opts[:query_params] || {}
+
+      # header parameters
+      header_params = opts[:header_params] || {}
+      # HTTP header 'Accept' (if needed)
+      header_params['Accept'] = @api_client.select_header_accept(['application/json']) unless header_params['Accept']
+      # HTTP header 'Content-Type'
+      content_type = @api_client.select_header_content_type(['application/x-www-form-urlencoded'])
+      if !content_type.nil?
+          header_params['Content-Type'] = content_type
+      end
+
+      # form parameters
+      form_params = opts[:form_params] || {}
+      form_params['orderid'] = orderid
+
+      # http body (model)
+      post_body = opts[:debug_body]
+
+      # return_type
+      return_type = opts[:debug_return_type] || 'Object'
+
+      # auth_names
+      auth_names = opts[:debug_auth_names] || ['bearerAuth']
+
+      new_options = opts.merge(
+        :operation => :"SMSApi.sms_archive",
+        :header_params => header_params,
+        :query_params => query_params,
+        :form_params => form_params,
+        :body => post_body,
+        :auth_names => auth_names,
+        :return_type => return_type
+      )
+
+      data, status_code, headers = @api_client.call_api(:POST, local_var_path, new_options)
+      if @api_client.config.debugging
+        @api_client.config.logger.debug "API called: SMSApi#sms_archive\nData: #{data.inspect}\nStatus code: #{status_code}\nHeaders: #{headers}"
+      end
+      return data, status_code, headers
+    end
+
     # Cancel SMS
-    # # Cancel your SMS order  ## Responses  | **Success** | {\"success\":1} | | **Fail** | {\"success\":0} |
+    # Cancels an order. An order that has not received a code is cancelled and refunded. An order that already has its code cannot be refunded; it is only archived (removed from your active orders).  Both answer `success: 1`; `action` tells them apart: `refunded` or `archived`.  Send `orderids` (comma-separated) to cancel several orders at once; the response then lists one result per order under `results`.
     # @param [Hash] opts the optional parameters
     # @option opts [String] :orderid 
     # @option opts [String] :orderids 
@@ -542,7 +697,7 @@ module SMSPool
     end
 
     # Cancel SMS
-    # # Cancel your SMS order  ## Responses  | **Success** | {\&quot;success\&quot;:1} | | **Fail** | {\&quot;success\&quot;:0} |
+    # Cancels an order. An order that has not received a code is cancelled and refunded. An order that already has its code cannot be refunded; it is only archived (removed from your active orders).  Both answer &#x60;success: 1&#x60;; &#x60;action&#x60; tells them apart: &#x60;refunded&#x60; or &#x60;archived&#x60;.  Send &#x60;orderids&#x60; (comma-separated) to cancel several orders at once; the response then lists one result per order under &#x60;results&#x60;.
     # @param [Hash] opts the optional parameters
     # @option opts [String] :orderid 
     # @option opts [String] :orderids 
@@ -855,7 +1010,7 @@ module SMSPool
     end
 
     # Missed SMS
-    # Some messages arrive on a number from your one-time orders but cannot finish the order, such as Ticketmaster and Seated codes or Hark reward payouts. This returns those messages, the same ones the Missed SMS tool on the website shows. Only numbers from pool Foxtrot are covered.  The newest messages come first. `url`, `code` and `email` hold the first link, code and email address found in the message, or an empty string.
+    # Some messages arrive on a number from your one-time orders but cannot finish the order, such as Ticketmaster and Seated codes, Hark reward payouts or Neon Money Talks messages. This returns those messages, the same ones the Missed SMS tool on the website shows. Only numbers from pool Foxtrot are covered.  The newest messages come first. `url`, `code` and `email` hold the first link, code and email address found in the message, or an empty string.
     # @param [Hash] opts the optional parameters
     # @option opts [Integer] :phonenumber Only return messages for this number, including the country code. Leave it out for all your numbers.
     # @option opts [Integer] :limit Maximum number of messages. Defaults to 100, at most 500.
@@ -866,7 +1021,7 @@ module SMSPool
     end
 
     # Missed SMS
-    # Some messages arrive on a number from your one-time orders but cannot finish the order, such as Ticketmaster and Seated codes or Hark reward payouts. This returns those messages, the same ones the Missed SMS tool on the website shows. Only numbers from pool Foxtrot are covered.  The newest messages come first. &#x60;url&#x60;, &#x60;code&#x60; and &#x60;email&#x60; hold the first link, code and email address found in the message, or an empty string.
+    # Some messages arrive on a number from your one-time orders but cannot finish the order, such as Ticketmaster and Seated codes, Hark reward payouts or Neon Money Talks messages. This returns those messages, the same ones the Missed SMS tool on the website shows. Only numbers from pool Foxtrot are covered.  The newest messages come first. &#x60;url&#x60;, &#x60;code&#x60; and &#x60;email&#x60; hold the first link, code and email address found in the message, or an empty string.
     # @param [Hash] opts the optional parameters
     # @option opts [Integer] :phonenumber Only return messages for this number, including the country code. Leave it out for all your numbers.
     # @option opts [Integer] :limit Maximum number of messages. Defaults to 100, at most 500.
@@ -1061,7 +1216,7 @@ module SMSPool
     end
 
     # One-time SMS stock
-    # This API endpoint is used to retrieve one-time SMS stock in the SMSPool system. The HTTP POST request should be sent to `https://api.smspool.net/sms/stock`.  ### Request Parameters  The \\`key\\` parameter is required for this endpoint, this is your API key.  ### Response  The response for this API endpoint will have a status code of 200, indicating a successful request. The response body will be in JSON format and will contain the following properties:  - `success` (integer): A flag indicating the success of the request. A value of 0 indicates failure.      - `message` (string): An optional message providing additional information about the request. In this case, the message is empty.       Please note that the response may contain additional properties not mentioned here, but they can be ignored for the purpose of this documentation.
+    # Retrieves the one-time SMS stock for a country and service, optionally for one pool.  ### Request Parameters  The API key is optional. Without it the request is limited to 20 calls a minute per IP address; with it the limit is 200 a minute.  ### Response  - `success` (integer): 1 when the stock could be read, 0 otherwise. - `amount` (integer): the numbers in stock.
     # @param country [String] Country retrieved from &#39;&#39;Country list\\\&quot; endpoint
     # @param service [String] Service retrieved from &#39;&#39;Service list\\\&quot; endpoint
     # @param [Hash] opts the optional parameters
@@ -1074,7 +1229,7 @@ module SMSPool
     end
 
     # One-time SMS stock
-    # This API endpoint is used to retrieve one-time SMS stock in the SMSPool system. The HTTP POST request should be sent to &#x60;https://api.smspool.net/sms/stock&#x60;.  ### Request Parameters  The \\&#x60;key\\&#x60; parameter is required for this endpoint, this is your API key.  ### Response  The response for this API endpoint will have a status code of 200, indicating a successful request. The response body will be in JSON format and will contain the following properties:  - &#x60;success&#x60; (integer): A flag indicating the success of the request. A value of 0 indicates failure.      - &#x60;message&#x60; (string): An optional message providing additional information about the request. In this case, the message is empty.       Please note that the response may contain additional properties not mentioned here, but they can be ignored for the purpose of this documentation.
+    # Retrieves the one-time SMS stock for a country and service, optionally for one pool.  ### Request Parameters  The API key is optional. Without it the request is limited to 20 calls a minute per IP address; with it the limit is 200 a minute.  ### Response  - &#x60;success&#x60; (integer): 1 when the stock could be read, 0 otherwise. - &#x60;amount&#x60; (integer): the numbers in stock.
     # @param country [String] Country retrieved from &#39;&#39;Country list\\\&quot; endpoint
     # @param service [String] Service retrieved from &#39;&#39;Service list\\\&quot; endpoint
     # @param [Hash] opts the optional parameters
