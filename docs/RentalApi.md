@@ -43,6 +43,7 @@ api_instance = SMSPool::RentalApi.new
 id = 56 # Integer | Rental ID retrieved from Retrieve Rental IDs
 days = 56 # Integer | 
 opts = {
+  idempotency_key: '3f1c2c0e-7d5b-4a52-9a53-1f6f0f0f2b11', # String | 
   service_id: 56, # Integer | Optional value on which service you'd purchase the rental for
   create_token: 56, # Integer | Create a rental token which allows you to share this specific rental
   city: 'city_example', # String | 
@@ -83,6 +84,7 @@ end
 | ---- | ---- | ----------- | ----- |
 | **id** | **Integer** | Rental ID retrieved from Retrieve Rental IDs |  |
 | **days** | **Integer** |  |  |
+| **idempotency_key** | **String** |  | [optional] |
 | **service_id** | **Integer** | Optional value on which service you&#39;d purchase the rental for | [optional] |
 | **create_token** | **Integer** | Create a rental token which allows you to share this specific rental | [optional] |
 | **city** | **String** |  | [optional] |
@@ -710,6 +712,8 @@ This endpoint does not need any parameter.
 
 Retrieve Rental Messages
 
+Successful answers are cached for 3 seconds per rental, so polling faster than that returns the same data.
+
 ### Examples
 
 ```ruby
@@ -907,6 +911,8 @@ No authorization required
 
 Retrieve Rental Status
 
+Successful answers are cached for 3 seconds per rental, so polling faster than that returns the same data.
+
 ### Examples
 
 ```ruby
@@ -1050,6 +1056,11 @@ Retrieve Rental Stock
 ```ruby
 require 'time'
 require 'smspool'
+# setup authorization
+SMSPool.configure do |config|
+  # Configure Bearer authorization: bearerAuth
+  config.access_token = 'YOUR_BEARER_TOKEN'
+end
 
 api_instance = SMSPool::RentalApi.new
 id = 56 # Integer | The rental ID retrieved from `Retrieve Rental IDs`
@@ -1099,7 +1110,7 @@ end
 
 ### Authorization
 
-No authorization required
+[bearerAuth](../README.md#bearerAuth)
 
 ### HTTP request headers
 
